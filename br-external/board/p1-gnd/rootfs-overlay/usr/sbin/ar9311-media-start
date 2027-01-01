@@ -20,6 +20,11 @@ modprobe wave5
 if ! modprobe ar9311_scaler; then
     echo "Media: scaler unavailable" >&2
 fi
+# DVR > USB Video's, where the device tree has them; optional too, and after
+# wave5 for the same reason.
+if [ -d /sys/bus/platform/devices/8830000.jpeg ]; then
+    modprobe ar9311_ge2d && modprobe ar9311_jpeg || echo "Media: no USB Video drivers" >&2
+fi
 for node in /sys/class/video4linux/video*; do
     case "$(readlink -f "$node")" in
         */a080000.video-codec/video4linux/*)

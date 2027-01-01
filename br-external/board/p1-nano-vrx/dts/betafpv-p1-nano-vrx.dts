@@ -109,6 +109,12 @@
 };
 &uart0 { status = "okay"; };
 &scaler { status = "okay"; };
+/* DVR > USB Video: the HUD blended onto the video, and the JPEGs. */
+&ge2d { status = "okay"; };
+&jpeg {
+	status = "okay";
+	memory-region = <&codec_memory>;
+};
 &usb {
 	status = "okay";
 	dr_mode = "peripheral";

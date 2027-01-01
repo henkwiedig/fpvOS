@@ -99,3 +99,7 @@ CONFIG_SENSORS_IIO_HWMON=y
 # DVR > USB Storage (fpvos-usb-storage): the recordings card as a USB drive,
 # a mass-storage function added to the gadget beside NCM and ACM while it is on.
 CONFIG_USB_CONFIGFS_MASS_STORAGE=y
+
+# DVR > USB Video (fpvos-usb-video): the screen as a USB camera, a UVC function
+# added to the gadget while it is on.
+CONFIG_USB_CONFIGFS_F_UVC=y

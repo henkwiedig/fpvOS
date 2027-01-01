@@ -1,0 +1,8 @@
+# DVR > USB Video (fpvos-usb-video): the screen as a USB camera.
+#
+# USB_VIDEO_BULK: bytes of one bulk transfer. Bulk, as this USB controller
+# loses isochronous packets; empty is isochronous.
+USB_VIDEO_BULK=16384
+# USB_VIDEO_MATRIX: the colours the camera announces, 1 BT.709 as the pictures
+# are. Linux's driver takes it from here.
+USB_VIDEO_MATRIX=1
