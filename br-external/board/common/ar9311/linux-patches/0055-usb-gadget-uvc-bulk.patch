@@ -1,0 +1,208 @@
+From: fpvOS contributors
+Subject: [PATCH] usb: gadget: uvc: a bulk streaming endpoint
+
+Module parameter "bulk": the payload transfer size of a bulk video endpoint;
+0, the default, is isochronous as before. Set before the function is
+created, not changed after. The AR9311's dwc2 loses
+isochronous IN packets under load; over bulk 1080p MJPEG arrives whole.
+
+A bulk stream has one alternate setting, so the host says nothing when it
+starts or stops reading: the endpoint is enabled with the interface and
+NAKs until userspace streams, on the commit.
+
+--- a/drivers/usb/gadget/function/f_uvc.c
++++ b/drivers/usb/gadget/function/f_uvc.c
+@@ -33,6 +33,10 @@
+ module_param_named(trace, uvc_gadget_trace_param, uint, 0644);
+ MODULE_PARM_DESC(trace, "Trace level bitmask");
+ 
++/* Payload transfer size of a bulk streaming endpoint; 0: isochronous. */
++unsigned int uvc_bulk;
++module_param_named(bulk, uvc_bulk, uint, 0644);
++
+ /* --------------------------------------------------------------------------
+  * Function descriptors
+  */
+@@ -190,6 +194,17 @@
+ 	NULL,
+ };
+ 
++/* Bulk: the endpoint is in alternate setting 0, the only one. */
++static const struct usb_descriptor_header * const uvc_fs_streaming_bulk[] = {
++	(struct usb_descriptor_header *) &uvc_fs_streaming_ep,
++	NULL,
++};
++
++static const struct usb_descriptor_header * const uvc_hs_streaming_bulk[] = {
++	(struct usb_descriptor_header *) &uvc_hs_streaming_ep,
++	NULL,
++};
++
+ static const struct usb_descriptor_header * const uvc_ss_streaming[] = {
+ 	(struct usb_descriptor_header *) &uvc_streaming_intf_alt1,
+ 	(struct usb_descriptor_header *) &uvc_ss_streaming_ep,
+@@ -285,7 +300,24 @@
+ 	else if (interface != uvc->streaming_intf)
+ 		return -EINVAL;
+ 	else
+-		return uvc->video.ep->enabled ? 1 : 0;
++		return !uvc_bulk && uvc->video.ep->enabled ? 1 : 0;
++}
++
++int uvc_function_bulk_ep(struct uvc_device *uvc)
++{
++	struct usb_ep *ep = uvc->video.ep;
++	int ret;
++
++	usb_ep_disable(ep);
++	ret = config_ep_by_speed(uvc->func.config->cdev->gadget, &uvc->func, ep);
++	if (ret)
++		return ret;
++	ret = usb_ep_enable(ep);
++	if (ret)
++		return ret;
++	uvc->video.max_req_size = uvc_bulk;
++	uvc->video.max_payload_size = uvc_bulk;
++	return 0;
+ }
+ 
+ static int
+@@ -330,10 +362,15 @@
+ 	if (interface != uvc->streaming_intf)
+ 		return -EINVAL;
+ 
+-	/* TODO
+-	if (usb_endpoint_xfer_bulk(&uvc->desc.vs_ep))
+-		return alt ? -EINVAL : 0;
+-	*/
++	if (uvc_bulk) {
++		/*
++		 * The host sends no alternate setting to start and stop: the
++		 * endpoint is on from here, and NAKs until userspace streams.
++		 */
++		if (alt)
++			return -EINVAL;
++		return uvc_function_bulk_ep(uvc);
++	}
+ 
+ 	switch (alt) {
+ 	case 0:
+@@ -544,14 +581,14 @@
+ 	case USB_SPEED_HIGH:
+ 		uvc_control_desc = uvc->desc.fs_control;
+ 		uvc_streaming_cls = uvc->desc.hs_streaming;
+-		uvc_streaming_std = uvc_hs_streaming;
++		uvc_streaming_std = uvc_bulk ? uvc_hs_streaming_bulk : uvc_hs_streaming;
+ 		break;
+ 
+ 	case USB_SPEED_FULL:
+ 	default:
+ 		uvc_control_desc = uvc->desc.fs_control;
+ 		uvc_streaming_cls = uvc->desc.fs_streaming;
+-		uvc_streaming_std = uvc_fs_streaming;
++		uvc_streaming_std = uvc_bulk ? uvc_fs_streaming_bulk : uvc_fs_streaming;
+ 		break;
+ 	}
+ 
+@@ -730,6 +767,16 @@
+ 		cpu_to_le16(max_packet_size * max_packet_mult *
+ 			    (opts->streaming_maxburst + 1));
+ 
++	if (uvc_bulk) {
++		uvc_streaming_intf_alt0.bNumEndpoints = 1;
++		uvc_fs_streaming_ep.bmAttributes = USB_ENDPOINT_XFER_BULK;
++		uvc_fs_streaming_ep.wMaxPacketSize = cpu_to_le16(64);
++		uvc_fs_streaming_ep.bInterval = 0;
++		uvc_hs_streaming_ep.bmAttributes = USB_ENDPOINT_XFER_BULK;
++		uvc_hs_streaming_ep.wMaxPacketSize = cpu_to_le16(512);
++		uvc_hs_streaming_ep.bInterval = 0;
++	}
++
+ 	/* Allocate endpoints. */
+ 	if (opts->enable_interrupt_ep) {
+ 		ep = usb_ep_autoconfig(cdev->gadget, &uvc_interrupt_ep);
+@@ -763,6 +810,9 @@
+ 		goto error;
+ 	}
+ 	uvc->video.ep = ep;
++	/* usb_ep_autoconfig() writes the full speed size into a bulk descriptor. */
++	if (uvc_bulk)
++		uvc_hs_streaming_ep.wMaxPacketSize = cpu_to_le16(512);
+ 
+ 	uvc_fs_streaming_ep.bEndpointAddress = uvc->video.ep->address;
+ 	uvc_hs_streaming_ep.bEndpointAddress = uvc->video.ep->address;
+--- a/drivers/usb/gadget/function/f_uvc.h
++++ b/drivers/usb/gadget/function/f_uvc.h
+@@ -13,6 +13,8 @@
+ 
+ void uvc_function_setup_continue(struct uvc_device *uvc, int disable_ep);
+ 
++extern unsigned int uvc_bulk;
++int uvc_function_bulk_ep(struct uvc_device *uvc);
+ void uvc_function_connect(struct uvc_device *uvc);
+ 
+ void uvc_function_disconnect(struct uvc_device *uvc);
+--- a/drivers/usb/gadget/function/uvc_v4l2.c
++++ b/drivers/usb/gadget/function/uvc_v4l2.c
+@@ -525,6 +525,9 @@
+ 	if (type != video->queue.queue.type)
+ 		return -EINVAL;
+ 
++	if (uvc_bulk && !video->ep->enabled)
++		return -ENODEV;
++
+ 	/* Enable UVC video. */
+ 	ret = uvcg_video_enable(video);
+ 	if (ret < 0)
+@@ -534,7 +537,8 @@
+ 	 * Complete the alternate setting selection setup phase now that
+ 	 * userspace is ready to provide video frames.
+ 	 */
+-	uvc_function_setup_continue(uvc, 0);
++	if (!uvc_bulk)
++		uvc_function_setup_continue(uvc, 0);
+ 	uvc->state = UVC_STATE_STREAMING;
+ 
+ 	return 0;
+@@ -559,6 +563,9 @@
+ 		return 0;
+ 
+ 	uvc->state = UVC_STATE_CONNECTED;
++	/* Bulk: the requests out, and the endpoint ready for the next stream. */
++	if (uvc_bulk)
++		return uvc_function_bulk_ep(uvc);
+ 	uvc_function_setup_continue(uvc, 1);
+ 	return 0;
+ }
+--- a/drivers/usb/gadget/function/uvc_video.c
++++ b/drivers/usb/gadget/function/uvc_video.c
+@@ -112,7 +112,8 @@
+ 	len -= ret;
+ 
+ 	req->length = video->req_size - len;
+-	req->zero = video->payload_size == video->max_payload_size;
++	/* A payload ends at its full size or with a short packet. */
++	req->zero = req->length < video->max_payload_size;
+ 
+ 	if (buf->bytesused == video->queue.buf_used) {
+ 		video->queue.buf_used = 0;
+@@ -426,6 +427,10 @@
+ 	struct usb_request *req;
+ 	int ret = 0;
+ 
++	/* Only isochronous endpoints are fed from here. */
++	if (is_bulk)
++		return;
++
+ 	while (true) {
+ 		if (!video->ep->enabled)
+ 			return;
+@@ -508,7 +513,7 @@
+ 	if (!usb_endpoint_xfer_isoc(video->ep->desc)) {
+ 		video->req_size = max_req_size;
+ 		video->reqs_per_frame = video->uvc_num_requests =
+-			DIV_ROUND_UP(video->imagesize, max_req_size);
++			min(DIV_ROUND_UP(video->imagesize, max_req_size), 16U);
+ 
+ 		return;
+ 	}

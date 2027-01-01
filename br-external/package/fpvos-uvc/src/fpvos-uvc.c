@@ -74,6 +74,9 @@ static uint32_t max_payload, max_frame;
 static int cam = -1;		/* the gadget's V4L2 node */
 static int app = -1;		/* kestrel-gnd */
 static bool streaming;
+static bool bulk;		/* no alternate settings: started by the commit, stopped by nothing said */
+static bool stalled;		/* bulk: the computer stopped reading */
+static uint64_t last_done_us;
 static struct buffer buf[BUFFERS];
 static int last = -1;		/* the buffer of the newest picture sent to USB */
 static int queued;
@@ -163,7 +166,7 @@ static uint32_t frame_us(void)
 /* Ask for the next picture as soon as USB will have room for it. */
 static void give_credits(uint64_t now)
 {
-	while (streaming && app >= 0 && credits + queued < HELD) {
+	while (streaming && !stalled && app >= 0 && credits + queued < HELD) {
 		/* At 30 a second: not sooner than that, a little early so that a
 		 * picture is not missed for jitter. At 60 the screen sets the pace. */
 		if (frame_us() > 20000) {
@@ -272,7 +275,8 @@ static bool stream_start(void)
 	memset(age_ms10, 0, sizeof age_ms10);
 	sent = repeats = dropped = ages = 0;
 	bytes = 0;
-	report_us = last_queue_us = now_us();
+	report_us = last_queue_us = last_done_us = now_us();
+	stalled = false;
 	say("the computer opened the camera, %dx%d at %u a second", width, height, 10000000 / commit.dwFrameInterval);
 	return true;
 failed:
@@ -305,6 +309,8 @@ static void take_back(void)
 			continue;
 		d->queued = false;
 		queued--;
+		stalled = false;
+		last_done_us = now_us();
 		if (!d->shown_us) {
 			repeats++;
 			continue;
@@ -458,6 +464,8 @@ static void on_data(const struct uvc_request_data *d)
 	fill(what == UVC_VS_PROBE_CONTROL ? &probe : &commit, c.dwFrameInterval);
 	if (what == UVC_VS_COMMIT_CONTROL)
 		probe = commit;
+	if (what == UVC_VS_COMMIT_CONTROL && bulk)
+		stream_start();
 }
 
 static void on_events(void)
@@ -572,6 +580,12 @@ int main(int argc, char **argv)
 	height = (int)read_number("streaming/mjpeg/m/f/wHeight", 0);
 	max_frame = (uint32_t)read_number("streaming/mjpeg/m/f/dwMaxVideoFrameBufferSize", 0);
 	max_payload = (uint32_t)read_number("streaming_maxpacket", 0);
+	int pf = open("/sys/module/usb_f_uvc/parameters/bulk", O_RDONLY | O_CLOEXEC);
+	char pt[16] = "";
+	if (pf >= 0 && read(pf, pt, sizeof pt - 1) > 0 && atoi(pt) > 0) {
+		bulk = true;
+		max_payload = (uint32_t)atoi(pt);
+	}
 	if (width <= 0 || height <= 0 || !max_frame || !max_payload) {
 		fprintf(stderr, "fpvos-uvc: %s is not a USB camera set up by fpvos-usb-video\n", function_dir);
 		return 1;
@@ -587,6 +601,12 @@ int main(int argc, char **argv)
 			continue;
 		}
 		if (streaming) {
+			if (bulk && queued && !stalled && now - last_done_us > 500000 && now - last_queue_us > 500000) {
+				/* Nothing of this stream is left for the next one. */
+				say("the computer stopped reading");
+				stream_stop();
+				continue;
+			}
 			app_open(now);
 			give_credits(now);
 			if (!queued && last >= 0 && buf[last].len && now - last_queue_us > REPEAT_US)

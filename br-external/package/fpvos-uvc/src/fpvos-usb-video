@@ -90,6 +90,8 @@ rebind() {
 # second. 1 byte a pixel is the most a picture takes (fpvos-uvc's buffers).
 create() {
 	f=$1 w=$2 h=$3
+	# Bulk instead of isochronous, where the kernel can (the AR9311s').
+	[ -z "${USB_VIDEO_BULK:-}" ] || echo "$USB_VIDEO_BULK" > /sys/module/usb_f_uvc/parameters/bulk
 	mkdir "$f" 2>/dev/null || return 1
 	echo "$USB_VIDEO_PACKET" > "$f/streaming_maxpacket"
 	echo 1 > "$f/streaming_interval"
@@ -107,6 +109,11 @@ create() {
 	echo $((USB_VIDEO_PACKET * 8000)) > "$s/mjpeg/m/f/dwMinBitRate"
 	echo 166666 > "$s/mjpeg/m/f/dwDefaultFrameInterval"
 	printf '166666\n333333\n' > "$s/mjpeg/m/f/dwFrameInterval"
+	# The pictures keep the screen's BT.709 colours (the default says BT.601).
+	if [ "${USB_VIDEO_MATRIX:-4}" != 4 ] && mkdir "$s/color_matching/m" 2>/dev/null; then
+		echo "$USB_VIDEO_MATRIX" > "$s/color_matching/m/bMatrixCoefficients"
+		ln -s "$s/color_matching/m" "$s/mjpeg/m/m" 2>/dev/null
+	fi
 	ln -s "$s/mjpeg/m" "$s/header/h/m" || return 1
 	for speed in fs hs ss; do
 		ln -s "$s/header/h" "$s/class/$speed/h" || return 1
@@ -121,7 +128,8 @@ destroy() {
 	f=$1
 	[ -d "$f" ] || return 0
 	rm -f "$f"/control/class/fs/h "$f"/control/class/ss/h "$f"/streaming/class/?s/h "$f/streaming/header/h/m"
-	for d in streaming/header/h streaming/mjpeg/m/f streaming/mjpeg/m control/header/h; do
+	rm -f "$f/streaming/mjpeg/m/m"
+	for d in streaming/header/h streaming/mjpeg/m/f streaming/mjpeg/m streaming/color_matching/m control/header/h; do
 		[ ! -d "$f/$d" ] || rmdir "$f/$d" 2>/dev/null
 	done
 	rmdir "$f" 2>/dev/null
@@ -194,7 +202,12 @@ change() {
 
 worker() {
 	# One that is just ending is waited for.
-	flock -w 5 8 2>/dev/null || exit 1
+	i=0
+	until flock -n 8 2>/dev/null; do
+		i=$((i + 1))
+		[ "$i" -lt 25 ] || exit 1
+		sleep 0.2
+	done
 	stop='' have='' failed=''
 	trap 'stop=1' TERM INT HUP
 	[ ! -s "$log" ] || mv -f "$log" "$log.prev"
