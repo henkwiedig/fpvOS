@@ -124,6 +124,19 @@
 			status = "disabled";
 		};
 
+		/* The JPEG encoder (ar9311-jpeg). Its reset, isolation and clock bits
+		 * are in words of the codec's: mapped, not requested. */
+		jpeg: jpeg@8830000 {
+			compatible = "artosyn,ar9311-jpeg";
+			reg = <0 0x08830000 0 0x1000>,
+			      <0 0x0a106000 0 0x20>,
+			      <0 0x0a102000 0 0x20>,
+			      <0 0x0a104018 0 4>;
+			reg-names = "jpeg", "media-crg", "isolation", "clock";
+			interrupts = <GIC_SPI 69 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
 		ge2d: compositor@881f000 {
 			compatible = "artosyn,ar9311-ge2d";
 			reg = <0 0x0881f000 0 0x100>;

@@ -1,0 +1,9 @@
+config BR2_PACKAGE_AR9311_JPEG
+	bool "AR9311 JPEG encoder (V4L2 memory-to-memory)"
+	depends on BR2_FPVOS_SOC_AR9311
+	depends on BR2_LINUX_KERNEL
+	help
+	  The AR9311's JPEG block as a V4L2 memory-to-memory device:
+	  baseline 4:2:0 JPEG from NV12 or I420, about 6 ms for 1920x1080.
+	  Needs the kernel's V4L2 mem2mem and videobuf2-dma-contig, and the
+	  artosyn,ar9311-jpeg node enabled in the board's device tree.
