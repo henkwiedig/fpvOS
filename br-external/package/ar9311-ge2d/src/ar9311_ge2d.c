@@ -274,24 +274,34 @@ static int ge_compose(struct ge_device *ge, const struct ar_ge2d_compose *reques
 	struct ge_job *job;
 	u32 source[3], target[3], overlay[3];
 	u32 *cmd = ge->commands;
-	unsigned int i, j;
+	bool in_place = request->flags & AR_GE2D_IN_PLACE;
+	unsigned int i, j, first;
 	int ret;
 
 	if (ge->poisoned)
 		return -EIO;
-	if (request->version != AR_GE2D_ABI_VERSION || request->flags ||
+	if (request->version != AR_GE2D_ABI_VERSION ||
+	    (request->flags & ~AR_GE2D_IN_PLACE) ||
 	    request->reserved || request->count > AR_GE2D_MAX_OVERLAYS ||
-	    request->video.format != AR_GE2D_YUV420 ||
-	    request->output.format != AR_GE2D_YUV420 ||
-	    request->video.width != request->output.width ||
-	    request->video.height != request->output.height)
+	    request->output.format != AR_GE2D_YUV420)
 		return -EINVAL;
+	if (in_place) {
+		if (!request->count)
+			return 0;
+	} else if (request->video.format != AR_GE2D_YUV420 ||
+		   request->video.width != request->output.width ||
+		   request->video.height != request->output.height) {
+		return -EINVAL;
+	}
 	job = kzalloc(sizeof(*job), GFP_KERNEL);
 	if (!job)
 		return -ENOMEM;
-	ret = ge_image(ge, job, &request->video, false, source);
-	if (ret)
-		goto out;
+	if (!in_place) {
+		ret = ge_image(ge, job, &request->video, false, source);
+		if (ret)
+			goto out;
+	}
+	first = job->used; /* the output's three planes */
 	ret = ge_image(ge, job, &request->output, true, target);
 	if (ret)
 		goto out;
@@ -300,8 +310,9 @@ static int ge_compose(struct ge_device *ge, const struct ar_ge2d_compose *reques
 	*cmd++ = ge_stride(&request->output);
 	for (i = 0; i < 3; i++)
 		*cmd++ = target[i];
-	cmd = ge_bitmap(cmd, &request->video, source, 0, 0, 0, 0,
-			request->video.width, request->video.height);
+	if (!in_place)
+		cmd = ge_bitmap(cmd, &request->video, source, 0, 0, 0, 0,
+				request->video.width, request->video.height);
 	for (i = 0; i < request->count; i++) {
 		const struct ar_ge2d_overlay *o = &request->overlays[i];
 
@@ -322,9 +333,9 @@ static int ge_compose(struct ge_device *ge, const struct ar_ge2d_compose *reques
 				o->dst_x, o->dst_y, o->width, o->height);
 	}
 	/* Never overwrite decoder references or read HUD from the write target. */
-	for (i = 3; i < 6; i++)
+	for (i = first; i < first + 3; i++)
 		for (j = 0; j < job->used; j++)
-			if ((j < 3 || j >= 6) &&
+			if ((j < first || j >= first + 3) &&
 			    (job->maps[i].buf == job->maps[j].buf ||
 			     ge_overlaps(&job->maps[i], &job->maps[j]))) {
 				ret = -EINVAL;
