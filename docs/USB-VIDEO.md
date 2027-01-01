@@ -1,6 +1,6 @@
 # DVR > USB Video
 
-The VRX Pro's screen, video and HUD, as a USB camera on the computer, beside
+The screen of the VRX Pro or the P1 HDMI receivers, video and HUD, as a USB camera on the computer, beside
 the goggle's own HDMI picture. OBS, QuickTime, the Camera app and anything else
 that takes a webcam can show or record it, with no driver.
 
@@ -8,6 +8,9 @@ that takes a webcam can show or record it, with no driver.
 > (Android): the camera and live video together. The rest was tested in a virtual machine (see
 > [What was tested](#what-was-tested)). The delays below are estimates until
 > they are [measured](#measuring-the-delay).
+
+> **On the P1 Nano VRX** it was tested with Linux (ffplay) and an Android phone:
+> see [The P1 HDMI receivers](#the-p1-hdmi-receivers) for what differs there.
 
 ## Using it
 
@@ -84,9 +87,9 @@ the two. Each is 4.2 ms.
 
 | Part | Where | Does |
 |---|---|---|
-| `fpvos-usb-video` | the VRX Pro's overlay, `/usr/sbin/` | adds the UVC function to the USB gadget, runs `fpvos-uvc`, takes both out again |
+| `fpvos-usb-video` | the same package, `/usr/sbin/` | adds the UVC function to the USB gadget, runs `fpvos-uvc`, takes both out again |
 | `fpvos-uvc` | `br-external/package/fpvos-uvc` | answers the computer for the camera, passes on the pictures |
-| `dvr/usb_video.*`, `hal/rockchip/mpp_jpeg.*` | kestrel-gnd (`package/kestrel/0010-dvr-usb-video.patch`) | the screen's composites, as JPEGs, to `/run/kestrel-usb-video.sock` |
+| `dvr/usb_video.*`, `hal/rockchip/mpp_jpeg.*` | kestrel-gnd | the screen's composites, as JPEGs, to `/run/kestrel-usb-video.sock` |
 
 - **Off, USB is what it was.** `S30usbgadget` is unchanged; the camera is added
   after the network and the serial port, so their interfaces keep their numbers.
@@ -101,6 +104,32 @@ the two. Each is 4.2 ms.
 
 The one status line is in `/run/fpvos-usb-video.status`, `fpvos-uvc`'s log in
 `/var/log/fpvos-uvc.log`.
+
+## The P1 HDMI receivers
+
+The same menu row, script, `fpvos-uvc` and socket, on the P1 Nano VRX and the P1
+HD VRX (one device tree). Only the Nano VRX was tested. Different there:
+
+- **30 pictures a second**, and 15 while a recording runs: the recording's
+  encoder shares the memory with the camera.
+- **The AR9311's own blocks**: the GE2D puts video and HUD together, the JPEG
+  block (`ar9311-jpeg`) encodes. Video of another size than the screen's goes
+  through the scaler first. 1080p video on a 1080p screen takes about 20 ms a
+  picture, 720p on 1080p about 14, 1080p on 720p about 9.
+- **Bulk instead of isochronous USB** (`USB_VIDEO_BULK`): the USB controller loses
+  isochronous packets. The computer notices nothing but that `fpvos-uvc` stops
+  when nothing was read for half a second.
+- **The cable out and in again** needs the kernel patch
+  `0054-usb-dwc2-replug-after-unplug-reset.patch`.
+
+A change of the screen's mode takes the camera away for a moment and offers it
+in the new size; the computer's program has to open it again.
+
+Recording 1080p60 with the camera open: 58 pictures a second (60 with it
+closed).
+
+**Not checked:** the P1 HD VRX, Windows, macOS, OBS, 4:3 video. The P1 goggles
+share the image, without the camera.
 
 ## What was tested
 
